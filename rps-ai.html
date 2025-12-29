@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <title>AI 猜拳竞技场 - 专业版</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+
+    <style>
+        :root {
+            --bg-body: #0a0a0c;
+            --sidebar-bg: #111114;
+            --glass-bg: rgba(255, 255, 255, 0.05);
+            --glass-border: rgba(255, 255, 255, 0.1);
+            --accent-green: #00ff88;
+            --accent-red: #ff4757;
+            --accent-yellow: #ffca28;
+            --text-main: #f0f0f0;
+            --text-dim: #666;
+        }
+
+        body {
+            margin: 0; background: var(--bg-body); color: var(--text-main);
+            font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif; display: flex; height: 100vh; overflow: hidden;
+        }
+
+        /* --- 左侧侧边栏 --- */
+        .sidebar {
+            width: 380px; background: var(--sidebar-bg); border-right: 1px solid var(--glass-border);
+            display: flex; flex-direction: column; z-index: 10;
+        }
+        .sidebar-header { padding: 30px; font-size: 1.4rem; font-weight: 800; color: var(--accent-green); border-bottom: 1px solid var(--glass-border); }
+        .table-area { flex: 1; overflow-y: auto; padding: 15px; }
+        table { width: 100%; border-collapse: separate; border-spacing: 0 10px; }
+        th { padding: 10px; font-size: 0.8rem; color: var(--text-dim); text-align: center; }
+        td { padding: 15px 5px; background: var(--glass-bg); text-align: center; border-top: 1px solid var(--glass-border); border-bottom: 1px solid var(--glass-border); font-size: 0.95rem; }
+        td:first-child { border-left: 1px solid var(--glass-border); border-radius: 12px 0 0 12px; }
+        td:last-child { border-right: 1px solid var(--glass-border); border-radius: 0 12px 12px 0; }
+
+        .win { color: var(--accent-green); }
+        .lose { color: var(--accent-red); }
+        .draw { color: #888; }
+        .invalid { color: var(--accent-yellow); font-style: italic; }
+
+        .sidebar-footer { padding: 20px; background: rgba(0,0,0,0.2); border-top: 1px solid var(--glass-border); }
+        .config-item { margin-bottom: 15px; }
+        .config-label { display: flex; justify-content: space-between; font-size: 0.8rem; color: #888; margin-bottom: 10px; }
+        .config-label span b { color: var(--accent-green); }
+
+        input[type=range] { -webkit-appearance: none; width: 100%; background: transparent; }
+        input[type=range]::-webkit-slider-runnable-track { width: 100%; height: 6px; cursor: pointer; background: #222; border-radius: 3px; }
+        input[type=range]::-webkit-slider-thumb { height: 18px; width: 18px; border-radius: 50%; background: var(--accent-green); cursor: pointer; -webkit-appearance: none; margin-top: -6px; box-shadow: 0 0 10px rgba(0,255,136,0.5); }
+
+        .clear-btn { width: 100%; padding: 12px; border: 1px solid var(--accent-red); background: rgba(255, 71, 87, 0.05); color: var(--accent-red); border-radius: 10px; cursor: pointer; font-weight: bold; transition: 0.3s; }
+        .clear-btn:hover { background: var(--accent-red); color: #fff; }
+
+        /* --- 右侧主区域 --- */
+        .main-content { flex: 1; position: relative; display: flex; flex-direction: column; }
+        .live-status { position: absolute; top: 120px; display: flex; justify-content: space-between; width: calc(100% - 120px); padding: 0 60px; z-index: 5; pointer-events: none; }
+        .hand-card { background: rgba(0,0,0,0.8); border: 1px solid var(--glass-border); padding: 10px 20px; border-radius: 16px; display: flex; flex-direction: column; align-items: center; min-width: 100px; }
+        .hand-card .label { font-size: 0.7rem; color: var(--text-dim); margin-bottom: 2px; }
+        .hand-card .emoji { font-size: 2rem; }
+
+        .stage { flex: 1; display: flex; justify-content: center; align-items: center; padding: 40px; }
+        #canvas-container { position: relative; border-radius: 30px; overflow: hidden; border: 1px solid var(--glass-border); }
+        .prep-zone { position: absolute; top: 0; width: 35%; height: 35%; border: 2px dashed rgba(255, 255, 255, 0.3); display: flex; justify-content: center; align-items: center; color: rgba(255, 255, 255, 0.4); font-size: 1rem; font-weight: bold; z-index: 20; pointer-events: none; box-sizing: border-box; }
+        .zone-left { left: 0; border-top: none; border-left: none; border-radius: 0 0 20px 0; }
+        .zone-right { right: 0; border-top: none; border-right: none; border-radius: 0 0 0 20px; }
+
+        canvas { transform: rotateY(180deg); display: block; max-width: 100%; max-height: 80vh; background: #000; }
+        video { display: none; }
+
+        #result-overlay { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.85); display: none; flex-direction: column; align-items: center; justify-content: center; z-index: 1000; }
+        .result-card { text-align: center; }
+        #big-result { font-size: 5rem; font-weight: 900; margin-bottom: 10px; }
+        #big-detail { font-size: 2rem; color: var(--text-dim); margin-bottom: 50px; }
+        .action-btns { display: flex; gap: 20px; }
+        .action-btns button { padding: 18px 50px; border-radius: 18px; border: none; font-size: 1.1rem; font-weight: bold; cursor: pointer; }
+        .btn-save { background: var(--accent-green); color: #000; }
+        .btn-discard { background: transparent; color: #fff; border: 1px solid var(--glass-border); }
+
+        .hint-bar { height: 40px; line-height: 40px; text-align: center; color: #444; font-size: 0.75rem; letter-spacing: 2px; }
+    </style>
+</head>
+
+<body>
+    <aside class="sidebar">
+        <div class="sidebar-header">战绩存档</div>
+        <div class="table-area">
+            <table>
+                <thead>
+                    <tr><th>左方</th><th>结果</th><th>右方</th><th>时间</th></tr>
+                </thead>
+                <tbody id="history-body"></tbody>
+            </table>
+        </div>
+        
+        <div class="sidebar-footer">
+            <div class="config-item">
+                <div class="config-label">
+                    <span>同步容差 (慢出判定)</span>
+                    <span><b id="tolerance-val">0.5</b>s</span>
+                </div>
+                <input type="range" id="tolerance-slider" min="0.1" max="2.0" step="0.1" value="0.5" oninput="updateTolerance(this.value)">
+            </div>
+            <button class="clear-btn" onclick="clearHistory()">清空记录</button>
+        </div>
+    </aside>
+
+    <main class="main-content">
+        <div class="live-status">
+            <div class="hand-card"><div class="label">左方选手</div><div id="l-live" class="emoji">?</div></div>
+            <div class="hand-card"><div class="label">右方选手</div><div id="r-live" class="emoji">?</div></div>
+        </div>
+
+        <div class="stage">
+            <div id="canvas-container">
+                <div class="prep-zone zone-left">准备区</div>
+                <div class="prep-zone zone-right">准备区</div>
+                <video id="input_video"></video>
+                <canvas id="output_canvas"></canvas>
+            </div>
+            
+            <div id="result-overlay">
+                <div class="result-card">
+                    <div id="big-result">左方胜</div>
+                    <div id="big-detail">✊ 对战 ✌️</div>
+                    <div class="action-btns">
+                        <button id="btn-save-action" class="btn-save" onclick="saveMatch()">保存战绩</button>
+                        <button class="btn-discard" onclick="resetMatch()">再来一局</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="hint-bar">慢出检测已启用 | 离开准备区后请立即出拳</div>
+    </main>
+
+    <script type="module">
+        const videoElement = document.getElementById('input_video');
+        const canvasElement = document.getElementById('output_canvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        const overlay = document.getElementById('result-overlay');
+        const historyBody = document.getElementById('history-body');
+
+        let isFrozen = false;
+        let currentMatch = null;
+        let lDetectedTime = null; 
+        let rDetectedTime = null; 
+        let tolerance = 0.5;
+
+        const GESTURES = {
+            ROCK: { name: '石头', emoji: '✊', id: 0 },
+            SCISSORS: { name: '剪刀', emoji: '✌️', id: 1 },
+            PAPER: { name: '布', emoji: '🖐️', id: 2 },
+            NONE: { name: '?', emoji: '?', id: -1 }
+        };
+
+        window.updateTolerance = (val) => {
+            tolerance = parseFloat(val);
+            document.getElementById('tolerance-val').innerText = val;
+        };
+
+        function playSfx(type) {
+            try {
+                const ctx = new (window.AudioContext || window.webkitAudioContext)();
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.connect(gain); gain.connect(ctx.destination);
+                osc.frequency.setValueAtTime(type === 'win' ? 600 : (type === 'invalid' ? 200 : 400), ctx.currentTime);
+                gain.gain.setValueAtTime(0.1, ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.3);
+                osc.start(); osc.stop(ctx.currentTime + 0.3);
+            } catch(e) {}
+        }
+
+        function analyze(landmarks) {
+            const dist = (p1, p2) => Math.hypot(p1.x - p2.x, p1.y - p2.y);
+            const w = landmarks[0];
+            const tips = [8, 12, 16, 20]; const joints = [6, 10, 14, 18];
+            let s = tips.map((idx, i) => dist(landmarks[idx], w) > dist(landmarks[joints[i]], w) * 1.3);
+            const t = dist(landmarks[4], landmarks[17]) > dist(landmarks[5], landmarks[17]) * 1.3;
+            const c = s.filter(v => v).length;
+            if (c >= 3 && t) return GESTURES.PAPER;
+            if (s[0] && s[1] && !s[2] && !s[3]) return GESTURES.SCISSORS;
+            if (c === 0 && !t) return GESTURES.ROCK;
+            return GESTURES.NONE;
+        }
+
+        function onResults(results) {
+            if (isFrozen) return;
+            canvasElement.width = videoElement.videoWidth;
+            canvasElement.height = videoElement.videoHeight;
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+            canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+
+            let lMove = GESTURES.NONE, rMove = GESTURES.NONE;
+
+            if (results.multiHandLandmarks) {
+                results.multiHandLandmarks.forEach((lm) => {
+                    const wrist = lm[0];
+                    const isInTopZone = wrist.y < 0.35; 
+                    const isPrep = isInTopZone && (wrist.x > 0.65 || wrist.x < 0.35);
+
+                    drawSkeleton(canvasCtx, lm, isPrep ? 'rgba(255,255,255,0.2)' : '#00ff88');
+                    if (isPrep) return;
+
+                    const g = analyze(lm);
+                    const now = performance.now();
+
+                    if (wrist.x > 0.5) { 
+                        lMove = g;
+                        document.getElementById('l-live').innerText = g.emoji;
+                        if (g.id !== -1 && lDetectedTime === null) lDetectedTime = now; 
+                    } else { 
+                        rMove = g;
+                        document.getElementById('r-live').innerText = g.emoji;
+                        if (g.id !== -1 && rDetectedTime === null) rDetectedTime = now;
+                    }
+                });
+            }
+
+            if (lMove.id !== -1 && rMove.id !== -1) {
+                freeze(lMove, rMove);
+            }
+            canvasCtx.restore();
+        }
+
+        function drawSkeleton(ctx, lm, color) {
+            ctx.strokeStyle = color; ctx.lineWidth = 4;
+            const conns = [[0,1,2,3,4], [0,5,6,7,8], [9,10,11,12], [13,14,15,16], [17,18,19,20], [5,9,13,17], [0,17]];
+            conns.forEach(p => {
+                ctx.beginPath();
+                p.forEach((idx, i) => {
+                    const x = lm[idx].x * canvasElement.width;
+                    const y = lm[idx].y * canvasElement.height;
+                    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+                });
+                ctx.stroke();
+            });
+        }
+
+        function freeze(l, r) {
+            if (isFrozen) return;
+            isFrozen = true;
+
+            const timeDiff = Math.abs(lDetectedTime - rDetectedTime) / 1000; 
+            let resTxt = "平局", lSt = "draw", rSt = "draw", isInvalid = false;
+
+            // 3. 修改判定逻辑提示语：左手/右手 -> 左方/右方
+            if (timeDiff > tolerance) {
+                isInvalid = true;
+                const whoIsSlow = lDetectedTime > rDetectedTime ? "左方" : "右方";
+                resTxt = `${whoIsSlow}太慢了`;
+                lSt = rSt = "invalid";
+            } else {
+                if (l.id !== r.id) {
+                    if ((l.id===0 && r.id===1)||(l.id===1 && r.id===2)||(l.id===2 && r.id===0)) {
+                        resTxt = "左方胜"; lSt = "win"; rSt = "lose";
+                    } else {
+                        resTxt = "右方胜"; lSt = "lose"; rSt = "win";
+                    }
+                }
+            }
+            
+            playSfx(isInvalid ? 'invalid' : (resTxt === "平局" ? 'draw' : 'win'));
+            
+            currentMatch = { l, r, resTxt, lSt, rSt, isInvalid, time: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}) };
+            
+            const bigRes = document.getElementById('big-result');
+            bigRes.innerText = resTxt;
+            bigRes.style.color = isInvalid ? "var(--accent-yellow)" : (resTxt === "平局" ? "#888" : "var(--accent-green)");
+            document.getElementById('big-detail').innerText = isInvalid ? `时间差 ${timeDiff.toFixed(2)}s` : `${l.emoji} 对战 ${r.emoji}`;
+            
+            document.getElementById('btn-save-action').style.display = isInvalid ? 'none' : 'block';
+            overlay.style.display = 'flex';
+        }
+
+        window.saveMatch = () => {
+            if (currentMatch.isInvalid) return;
+            const row = document.createElement('tr');
+            row.innerHTML = `<td>${currentMatch.l.emoji}</td><td class="${currentMatch.lSt}">${currentMatch.resTxt}</td><td>${currentMatch.r.emoji}</td><td style="color:var(--text-dim)">${currentMatch.time}</td>`;
+            historyBody.prepend(row);
+            resetMatch();
+        };
+
+        window.resetMatch = () => { 
+            isFrozen = false; 
+            overlay.style.display = 'none'; 
+            lDetectedTime = null; 
+            rDetectedTime = null;
+        };
+        
+        window.clearHistory = () => { historyBody.innerHTML = ''; };
+
+        const hands = new Hands({locateFile: (f) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`});
+        hands.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.8, minTrackingConfidence: 0.8 });
+        hands.onResults(onResults);
+        const camera = new Camera(videoElement, { onFrame: async () => { await hands.send({image: videoElement}); }, width: 1280, height: 720 });
+        camera.start();
+    </script>
+</body>
+</html>
